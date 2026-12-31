@@ -1,1 +1,1 @@
-const API = 'http://localhost:3000'; // replace with your Render URL, no trailing slash
+const API = 'https://campusdrive-backend-5uff.onrender.com';

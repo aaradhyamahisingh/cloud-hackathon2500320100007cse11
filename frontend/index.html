@@ -1,0 +1,90 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CampusDrive</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#172033,#e8ecf5);--bg:light-dark(#f3f6fb,#111827);--card:light-dark(#fff,#1b2436);--blue:light-dark(#1d4e89,#8ab8f0);--line:light-dark(#cbd5e5,#33415c)}
+body{font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:52rem;margin:auto;padding:1rem}
+h1{color:var(--blue);margin:.5rem 0}
+section,dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:1rem;margin-bottom:1rem}
+input,button,select{font:inherit;padding:.4rem .6rem;margin:.2rem 0;max-width:100%}
+button{cursor:pointer}meter{width:100%;height:1.5rem}
+li{border-top:1px solid var(--line);padding:.6rem 0;overflow-wrap:anywhere}ul{list-style:none;padding:0}
+dialog{width:min(90vw,48rem)}iframe{width:100%;height:65vh;border:0;background:#fff}
+</style>
+<h1>CampusDrive</h1>
+<p id="msg" role="alert"></p>
+<section id="login">
+  <input id="email" type="email" placeholder="Email"> <input id="password" type="password" placeholder="Password (8+ characters)">
+  <p>New here? Name your club to create it, or enter an invite code to join one.</p>
+  <input id="tenantName" placeholder="Club or department name"> <input id="inviteCode" placeholder="Invite code"><br>
+  <button onclick="enter('login')">Log in</button> <button onclick="enter('signup')">Sign up</button>
+</section>
+<main id="app" hidden>
+  <section><h2 id="who"></h2><p id="invite"></p><meter id="meter" min="0"></meter><p id="quota"></p>
+    <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.docx"> <button onclick="up()">Upload</button>
+    <button onclick="localStorage.clear();location.reload()">Log out</button></section>
+  <section><h2>Files</h2><ul id="files"></ul></section>
+  <section><h2>Activity</h2><ul id="activity"></ul></section>
+</main>
+<dialog id="view"><button onclick="view.close()">Close</button><iframe id="frame" title="File preview"></iframe></dialog>
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const mb = n => (n / 1048576).toFixed(2) + ' MB';
+const say = t => { $('msg').textContent = t; scrollTo(0, 0); };
+async function api(path, opts = {}) {
+  opts.headers = { Authorization: 'Bearer ' + localStorage.getItem('token') };
+  if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers['Content-Type'] = 'application/json'; }
+  const r = await fetch(API + path, opts);
+  if (!r.ok) { const e = (await r.json()).error; say(e); throw new Error(e); }
+  return opts.blob ? r.blob() : r.json();
+}
+async function enter(kind) {
+  const json = {};
+  for (const k of ['email', 'password', 'tenantName', 'inviteCode']) json[k] = $(k).value;
+  localStorage.setItem('token', (await api('/api/' + kind, { method: 'POST', json })).token);
+  say(''); load();
+}
+async function load() {
+  const me = await api('/api/me');
+  const [u, files, acts] = await Promise.all([api(`/api/tenants/${me.tenantId}/usage`), api('/api/files'), api('/api/activity')]);
+  $('login').hidden = true; $('app').hidden = false;
+  $('who').textContent = `${me.tenant} (${me.role}: ${me.email})`;
+  $('invite').textContent = me.inviteCode ? 'Invite code: ' + me.inviteCode : '';
+  $('meter').max = u.quota; $('meter').value = u.used;
+  $('quota').textContent = `${mb(u.used)} used, ${mb(u.remaining)} remaining (${u.used} of ${u.quota} bytes)`;
+  $('files').innerHTML = files.map(f => `<li><b>${esc(f.name)}</b><br>
+    <select id="v${f.id}">${f.versions.map(v => `<option value="${v.version}">Version ${v.version}, ${mb(v.size)}, ${esc(v.by)}</option>`).join('')}</select><br>
+    <button onclick="get('${f.id}')">Download</button>
+    ${/\.(pdf|png|jpe?g)$/i.test(f.name) ? `<button onclick="get('${f.id}',true)">Preview</button>` : ''}
+    <button onclick="act('${f.id}','/restore','POST')">Restore</button>
+    <button onclick="share('${f.id}')">Share</button>
+    ${me.role === 'owner' ? `<button onclick="act('${f.id}','','DELETE')">Delete</button>` : ''}</li>`).join('') || '<li>No files yet. Upload your first one above.</li>';
+  $('activity').innerHTML = acts.map(a => `<li>${esc(a.user_email)}: ${a.action} ${esc(a.file_name)}, ${new Date(a.at).toLocaleString()}</li>`).join('');
+}
+async function up() {
+  if (!$('file').files[0]) return say('Choose a file');
+  const body = new FormData(); body.append('file', $('file').files[0]);
+  say('Uploading…');
+  await api('/api/files', { method: 'POST', body });
+  say('Uploaded'); $('file').value = ''; load();
+}
+async function get(id, preview) {
+  const sel = $('v' + id);
+  const url = URL.createObjectURL(await api(`/api/files/${id}/download?version=${sel.value}`, { blob: true }));
+  if (preview) { $('frame').src = url; return $('view').showModal(); }
+  const a = document.createElement('a');
+  a.href = url; a.download = sel.closest('li').querySelector('b').textContent; a.click();
+}
+async function act(id, path, method) {
+  if (method === 'DELETE' && !confirm('Delete this file and all its versions?')) return;
+  await api(`/api/files/${id}${path}`, { method, json: method === 'POST' ? { version: $('v' + id).value } : undefined });
+  say('Done'); load();
+}
+async function share(id) {
+  const s = await api(`/api/files/${id}/share`, { method: 'POST' });
+  await load();
+  prompt('Copy this link. It expires at ' + new Date(s.expiresAt).toLocaleTimeString(), API + s.path);
+}
+if (localStorage.getItem('token')) load();
+</script></html>

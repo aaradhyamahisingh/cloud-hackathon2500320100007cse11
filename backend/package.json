@@ -1,0 +1,1 @@
+{"name":"campusdrive","version":"1.0.0","scripts":{"start":"node server.js"},"engines":{"node":">=22"},"dependencies":{"@supabase/supabase-js":"^2.121.0","bcryptjs":"^3","cors":"^2","dotenv":"^17.4.2","express":"^5","jsonwebtoken":"^9","multer":"^2","pg":"^8"}}
